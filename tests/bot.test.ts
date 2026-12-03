@@ -42,7 +42,11 @@ describe('PUPPETEER_ARGS', () => {
       '--no-sandbox',
       '--disable-setuid-sandbox',
       '--disable-dev-shm-usage',
+      '--disable-extensions',
       '--disable-gpu',
+      '--disable-accelerated-2d-canvas',
+      '--disable-features=IsolateOrigins,site-per-process,AsyncDns',
+      '--disable-site-isolation-trials',
     ]);
   });
 });

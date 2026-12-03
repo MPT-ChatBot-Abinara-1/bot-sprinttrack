@@ -1,5 +1,83 @@
-import { BotCommandContext } from './types.js';
-import { api, ApiError, phoneFromJid, TaskSummary } from './api.js';
+import { BotCommandContext, TaskStatus } from './types.js';
+import {
+  api,
+  ApiError,
+  BACKEND_UNREACHABLE_MESSAGE,
+  phoneFromJid,
+  TaskSummary,
+} from './api.js';
+import { logger } from './logger.js';
+
+const STATUS_ALIAS_MAP: Record<string, TaskStatus> = {
+  todo: 'TODO',
+  to_do: 'TODO',
+  in_progress: 'IN_PROGRESS',
+  progress: 'IN_PROGRESS',
+  jalan: 'IN_PROGRESS',
+  review: 'REVIEW',
+  cek: 'REVIEW',
+  done: 'DONE',
+  selesai: 'DONE',
+};
+
+export const UPDATE_FORMAT_ERROR_MESSAGE = [
+  '❌ Format salah!',
+  'Contoh penggunaan:',
+  '*update T-101 in_progress*',
+  '*update T-101 review*',
+  '*update T-101 done*',
+].join('\n');
+
+export const HELP_MESSAGE = [
+  '🤖 *SprintTrack Abinara Bot*',
+  'Aplikasi Manajemen Sprint Tim Robotik Abinara-1',
+  '',
+  'Daftar Perintah:',
+  '• *update <id_tugas> <status>*',
+  '  Contoh: update T-101 in_progress',
+  '  Pilihan status: todo, in_progress, review, done',
+  '• *selesai #<id_tugas>*',
+  '  Alias cepat untuk menandai tugas selesai (Contoh: selesai #T-101 atau selesai #12)',
+  '• *log <id_tugas> <pesan_aktivitas>*',
+  '  Contoh: log T-101 selesai merakit sensor api',
+  '• *tugas* : Menampilkan daftar papan tugas sprint',
+  '• *help* : Menampilkan menu panduan ini',
+  '• *ping* : Cek status respons bot',
+].join('\n');
+
+export const PING_RESPONSE = '🏓 Pong! Bot aktif dan terhubung ke server SprintTrack.';
+
+export const UNKNOWN_COMMAND_RESPONSE =
+  '❓ Perintah tidak dikenali. Ketik *help* untuk melihat daftar format perintah yang didukung.';
+
+export function normalizeTaskStatus(rawStatus: string): TaskStatus | null {
+  const key = rawStatus.trim().toLowerCase();
+  return STATUS_ALIAS_MAP[key] ?? null;
+}
+
+export function formatInvalidStatusMessage(rawStatus: string): string {
+  return [
+    `❌ Status *${rawStatus}* tidak dikenali.`,
+    'Daftar status yang valid:',
+    '• *todo* (alias: to_do)',
+    '• *in_progress* (alias: progress, jalan)',
+    '• *review* (alias: cek)',
+    '• *done* (alias: selesai)',
+  ].join('\n');
+}
+
+export function normalizeQuickTaskId(rawTaskId: string): string {
+  const stripped = rawTaskId.trim().replace(/^#+/, '');
+  if (!stripped) return '';
+  if (/^\d+$/.test(stripped)) {
+    return `T-${stripped}`;
+  }
+  const codeMatch = stripped.match(/^t-?(\d+)$/i);
+  if (codeMatch) {
+    return `T-${codeMatch[1]}`;
+  }
+  return stripped;
+}
 
 function formatDivision(division?: string): string {
   switch (division?.toUpperCase()) {
@@ -44,21 +122,6 @@ function formatDueDate(deadline?: string | null): string {
   }
 }
 
-function formatNow(): string {
-  const now = new Date();
-  const dateStr = now.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-  const timeStr = now.toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
-  return `${dateStr}, ${timeStr} WIB`;
-}
-
 function makeProgressBar(completed: number, total: number, length = 10): string {
   if (total === 0) return '░'.repeat(length);
   const ratio = Math.min(Math.max(completed / total, 0), 1);
@@ -76,7 +139,6 @@ function renderKanbanItem(t: TaskSummary, checkbox: string, strike = false): str
     .filter(Boolean)
     .join(' · ');
 
-  // Sediakan tombol tap-to-copy langsung untuk kemudahan aksi pengguna
   const quickAction =
     t.status.toUpperCase() === 'TODO'
       ? `\n  Tap copy: \`update T-${t.code} in_progress\``
@@ -89,46 +151,27 @@ function renderKanbanItem(t: TaskSummary, checkbox: string, strike = false): str
   return `${checkbox} *#T-${t.code}* ${title}\n  ${meta}${quickAction}`;
 }
 
-async function safe(reply: (t: string) => Promise<void>, fn: () => Promise<void>) {
+async function safeCommand(reply: (t: string) => Promise<void>, fn: () => Promise<void>) {
   try {
     await fn();
   } catch (err) {
-    const msg = err instanceof ApiError ? err.message : 'Internal system error.';
-    if (!(err instanceof ApiError)) console.error(err);
-    await reply(
-      `*PEMBERITAHUAN SISTEM*\n` +
-        `──────────────────────────────\n` +
-        `${msg}\n` +
-        `──────────────────────────────\n` +
-        `Ketik *help* untuk kembali ke menu utama.`,
-    );
+    if (err instanceof ApiError) {
+      if (err.isNetworkError || err.status === 0) {
+        await reply(BACKEND_UNREACHABLE_MESSAGE);
+        return;
+      }
+      await reply(`❌ ${err.message}`);
+      return;
+    }
+    logger.error('Kesalahan tak terduga saat memproses perintah bot', err);
+    await reply(BACKEND_UNREACHABLE_MESSAGE);
   }
 }
-
-export const HELP_MESSAGE = [
-  '🤖 *SprintTrack Abinara Bot*',
-  'Aplikasi Manajemen Sprint Tim Robotik Abinara-1',
-  '',
-  'Daftar Perintah:',
-  '• *update <id_tugas> <status>*',
-  '  Contoh: update T-101 in_progress',
-  '  Pilihan status: todo, in_progress, review, done',
-  '• *log <id_tugas> <pesan_aktivitas>*',
-  '  Contoh: log T-101 selesai merakit sensor api',
-  '• *help* : Menampilkan menu panduan ini',
-  '• *ping* : Cek status respons bot',
-].join('\n');
-
-export const PING_RESPONSE = '🏓 Pong! Bot aktif dan terhubung ke server SprintTrack.';
-
-export const UNKNOWN_COMMAND_RESPONSE =
-  '❓ Perintah tidak dikenali. Ketik *help* untuk melihat daftar format perintah yang didukung.';
 
 export async function handleCommand(ctx: BotCommandContext): Promise<void> {
   const { command, args, reply, sender } = ctx;
   const phone = phoneFromJid(sender);
 
-  // Dukung pemilihan nomor menu cepat (Quick Number Reply ala WhatsApp Business)
   if (command === '1') {
     return handleCommand({ ...ctx, command: 'tugas' });
   }
@@ -175,6 +218,25 @@ export async function handleCommand(ctx: BotCommandContext): Promise<void> {
     return handleCommand({ ...ctx, command: 'help' });
   }
 
+  // Alias cepat: "selesai #12" atau "selesai #T-101" -> "update T-12 done" / "update T-101 done"
+  if (command === 'selesai') {
+    const rawTarget = args[0]?.trim();
+    if (!rawTarget) {
+      await reply(UPDATE_FORMAT_ERROR_MESSAGE);
+      return;
+    }
+    const normalizedId = normalizeQuickTaskId(rawTarget);
+    if (!normalizedId) {
+      await reply(UPDATE_FORMAT_ERROR_MESSAGE);
+      return;
+    }
+    return handleCommand({
+      ...ctx,
+      command: 'update',
+      args: [normalizedId, 'done'],
+    });
+  }
+
   switch (command) {
     case 'help':
     case 'bantuan':
@@ -186,7 +248,7 @@ export async function handleCommand(ctx: BotCommandContext): Promise<void> {
       break;
 
     case 'tugas':
-      await safe(reply, async () => {
+      await safeCommand(reply, async () => {
         const tasks = await api.myTasks(phone);
         if (tasks.length === 0) {
           await reply(
@@ -257,68 +319,101 @@ export async function handleCommand(ctx: BotCommandContext): Promise<void> {
       break;
 
     case 'update': {
-      const [taskId, status] = args;
-      if (!taskId || !status) {
-        await reply(
-          `*FORMAT PERINTAH TIDAK SESUAI*\n` +
-            `──────────────────────────────\n` +
-            `Format yang benar:\n` +
-            `\`update <ID_TUGAS> <STATUS>\`\n\n` +
-            `Pilihan status valid: \`todo\`, \`in_progress\`, \`review\`, \`done\`\n\n` +
-            `Contoh aksi:\n` +
-            `\`update T-1 in_progress\`\n` +
-            `\`update T-1 done\`\n` +
-            `──────────────────────────────\n` +
-            `Ketik *1* untuk melihat daftar tugas.`,
-        );
+      const rawTaskId = args[0]?.trim();
+      const rawStatus = args[1]?.trim();
+
+      if (!rawTaskId || !rawStatus) {
+        await reply(UPDATE_FORMAT_ERROR_MESSAGE);
         return;
       }
-      await safe(reply, async () => {
-        const task = await api.updateStatus(taskId, phone, status);
-        const targetColumn = task.status.toUpperCase();
+
+      const taskId = rawTaskId.startsWith('#') ? normalizeQuickTaskId(rawTaskId) : rawTaskId;
+      if (!taskId) {
+        await reply(UPDATE_FORMAT_ERROR_MESSAGE);
+        return;
+      }
+
+      const status = normalizeTaskStatus(rawStatus);
+      if (!status) {
+        await reply(formatInvalidStatusMessage(rawStatus));
+        return;
+      }
+
+      await safeCommand(reply, async () => {
+        const ownership = await api.verifyOwnership(taskId, phone);
+        if (!ownership.isOwner) {
+          if (ownership.reason === 'USER_NOT_FOUND') {
+            await reply(
+              '🚫 Akses Ditolak: Nomor WhatsApp Anda belum terdaftar dalam sistem SprintTrack.',
+            );
+            return;
+          }
+          if (ownership.reason === 'TASK_NOT_FOUND') {
+            await reply(`❌ Tugas *${taskId}* tidak ditemukan dalam sistem SprintTrack.`);
+            return;
+          }
+          const assignedTo = ownership.assignedTo || 'anggota lain';
+          await reply(
+            `🚫 Akses Ditolak: Anda bukan penanggung jawab tugas *${taskId}*. Tugas ini ditugaskan kepada *${assignedTo}*.`,
+          );
+          return;
+        }
+
+        const result = await api.updateStatus(taskId, phone, status);
+        const finalStatus = result.status || status;
+        const redirectedToReview =
+          result.redirectedToReview || (status === 'DONE' && finalStatus === 'REVIEW');
+
+        if (redirectedToReview) {
+          await reply(
+            `✅ Status tugas *${taskId}* berhasil diajukan ke *REVIEW*. Menunggu verifikasi dari Staff Ahli / Kepala Divisi.`,
+          );
+          return;
+        }
+
         await reply(
-          `*PEMBARUAN STATUS BERHASIL*\n` +
-            `──────────────────────────────\n` +
-            `• ID Tugas     : *#T-${task.code}*\n` +
-            `• Judul        : ${task.title}\n` +
-            `• Kolom Baru   : *[${targetColumn}]*\n` +
-            `• Waktu        : ${formatNow()}\n` +
-            `──────────────────────────────\n` +
-            `Kartu tugas berhasil dipindahkan ke kolom *${targetColumn}*.\n\n` +
-            `Ketik *1* untuk melihat board terbaru.`,
+          `✅ Berhasil! Status tugas *${taskId}* kini telah diperbarui menjadi *${finalStatus}*. Papan Kanban web telah diperbarui secara otomatis.`,
         );
       });
       break;
     }
 
     case 'log': {
-      const [taskId, ...logParts] = args;
-      const message = logParts.join(' ');
-      if (!taskId || !message) {
+      const rawTaskId = args[0]?.trim();
+      const message = args.slice(1).join(' ').trim();
+      const taskId = rawTaskId?.startsWith('#') ? normalizeQuickTaskId(rawTaskId) : rawTaskId;
+
+      if (!taskId) {
         await reply(
-          `*FORMAT PERINTAH TIDAK SESUAI*\n` +
-            `──────────────────────────────\n` +
-            `Format yang benar:\n` +
-            `\`log <ID_TUGAS> <CATATAN>\`\n\n` +
-            `Contoh:\n` +
-            `\`log T-1 Selesai perakitan sensor jarak\`\n` +
-            `──────────────────────────────\n` +
-            `Ketik *1* untuk melihat daftar tugas.`,
+          ['❌ Format salah!', 'Contoh penggunaan:', '*log T-101 Selesai merakit sensor api*'].join(
+            '\n',
+          ),
         );
         return;
       }
-      await safe(reply, async () => {
-        const task = await api.addLog(taskId, phone, message);
+
+      const wordCount = message ? message.split(/\s+/).filter(Boolean).length : 0;
+      if (wordCount < 3) {
         await reply(
-          `*CATATAN AKTIVITAS TERSIMPAN*\n` +
-            `──────────────────────────────\n` +
-            `• ID Tugas     : *#T-${task.code}*\n` +
-            `• Judul        : ${task.title}\n` +
-            `• Catatan      : "${message}"\n` +
-            `• Waktu        : ${formatNow()}\n` +
-            `──────────────────────────────\n` +
-            `Riwayat aktivitas telah disimpan ke database SprintTrack.\n\n` +
-            `Ketik *1* untuk melihat board tugas.`,
+          [
+            '⚠️ Pesan log terlalu singkat! Mohon isi catatan pengerjaan yang deskriptif (minimal 3 kata).',
+            'Contoh penggunaan:',
+            `*log ${taskId} Selesai merakit sensor api*`,
+          ].join('\n'),
+        );
+        return;
+      }
+
+      await safeCommand(reply, async () => {
+        await api.addLog(taskId, phone, message);
+        const timeWib = new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' });
+        await reply(
+          [
+            '📝 *Log Aktivitas Dicatat*',
+            `Tugas: *${taskId}*`,
+            `Pesan: "${message}"`,
+            `Waktu: ${timeWib} WIB`,
+          ].join('\n'),
         );
       });
       break;

@@ -1,27 +1,31 @@
-import { startBot, stopBot } from './bot.js';
+import { startBot, triggerWatchdogReconnect } from './bot.js';
 import { logger } from './logger.js';
+import { createProcessHandlers } from './watchdog.js';
 
 logger.info('Memulai SprintTrack WhatsApp Bot...');
 
-async function main() {
-  await startBot();
-}
+const handlers = createProcessHandlers();
 
-async function shutdown(signal: string) {
-  logger.info(`\nMenerima sinyal ${signal}, mematikan bot...`);
-  await stopBot();
-  logger.info('Bot berhasil dihentikan.');
-  process.exit(0);
-}
+process.on('unhandledRejection', (reason) => {
+  handlers.handleUnhandledRejection(reason);
+});
+
+process.on('uncaughtException', (err) => {
+  handlers.handleUncaughtException(err);
+});
 
 process.on('SIGINT', () => {
-  void shutdown('SIGINT');
-});
-process.on('SIGTERM', () => {
-  void shutdown('SIGTERM');
+  void handlers.handleShutdown('SIGINT');
 });
 
-main().catch((err) => {
-  logger.error('Gagal menjalankan bot', err);
-  process.exit(1);
+process.on('SIGTERM', () => {
+  void handlers.handleShutdown('SIGTERM');
+});
+
+startBot().catch((err) => {
+  logger.error(
+    'Gagal menginisialisasi bot pada percobaan awal, menjadwalkan watchdog reconnect',
+    err,
+  );
+  triggerWatchdogReconnect(err instanceof Error ? err.message : 'STARTUP_ERROR');
 });
