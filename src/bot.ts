@@ -79,6 +79,7 @@ export interface BotClientLike {
   on: (event: string, listener: (...args: any[]) => void) => unknown;
   initialize: () => Promise<void>;
   destroy: () => Promise<void>;
+  sendMessage?: (chatId: string, content: string) => Promise<unknown>;
 }
 
 export interface BotLifecycleDeps {
@@ -111,6 +112,13 @@ export function isBotReady(): boolean {
 
 export function setBotReady(ready: boolean): void {
   botReady = ready;
+}
+
+export async function sendBotMessage(jid: string, text: string): Promise<void> {
+  if (!isBotReady() || !activeClient || typeof activeClient.sendMessage !== 'function') {
+    throw new Error('WhatsApp Bot belum siap untuk mengirim pesan.');
+  }
+  await activeClient.sendMessage(jid, text);
 }
 
 export function getReconnectAttempt(): number {

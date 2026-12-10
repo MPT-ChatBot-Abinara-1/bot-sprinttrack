@@ -94,9 +94,35 @@ export interface UpdateTaskStatusResult {
   message?: string;
 }
 
+export interface ApproachingDeadlineTask {
+  id: string;
+  uuid?: string;
+  code: number;
+  title: string;
+  division: string;
+  status: string;
+  priority: string;
+  deadline: string;
+  remainingHours: number;
+  assignee: {
+    id: string;
+    name: string;
+    phone: string | null;
+    role?: string;
+    division?: string;
+  } | null;
+}
+
 export const api = {
   myTasks: (phone: string) =>
     request<TaskSummary[]>(`/bot/tasks/mine?phone=${encodeURIComponent(phone)}`),
+
+  approachingDeadlineTasks: async (hours = 48): Promise<ApproachingDeadlineTask[]> => {
+    const data = await request<ApproachingDeadlineTask[]>(
+      `/bot/tasks/approaching-deadline?hours=${encodeURIComponent(String(hours))}`,
+    );
+    return Array.isArray(data) ? data : [];
+  },
 
   verifyOwnership: async (taskId: string, senderPhone: string): Promise<VerifyOwnershipResult> => {
     const body = await requestRaw<VerifyOwnershipResult>('/bot/tasks/verify-ownership', {
