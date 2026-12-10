@@ -70,7 +70,24 @@ export function createBot(): pkg.Client {
       command = command.slice(1);
     }
 
-    const validCommands = ['help', 'bantuan', 'tugas', 'update', 'log', '1', '2', '3', '4'];
+    const validCommands = [
+      'help',
+      'bantuan',
+      'tugas',
+      'update',
+      'log',
+      'selesai',
+      'done',
+      'review',
+      'kerjakan',
+      'mulai',
+      'progres',
+      'progress',
+      '1',
+      '2',
+      '3',
+      '4',
+    ];
 
     // PENTING: Hanya tanggapi jika pesan berupa perintah bot yang valid.
     // Chat biasa dari orang lain/bank/grup (seperti BCA, teman, keluarga) akan diabaikan secara senyap.

@@ -76,14 +76,14 @@ function renderKanbanItem(t: TaskSummary, checkbox: string, strike = false): str
     .filter(Boolean)
     .join(' · ');
 
-  // Sediakan tombol tap-to-copy langsung untuk kemudahan aksi pengguna
+  // Sediakan tombol tap-to-copy langsung sesuai format perintah cepat pada fe-sprinttrack
   const quickAction =
     t.status.toUpperCase() === 'TODO'
       ? `\n  Tap copy: \`update T-${t.code} in_progress\``
       : t.status.toUpperCase() === 'IN_PROGRESS'
-        ? `\n  Tap copy: \`update T-${t.code} review\``
+        ? `\n  Tap copy: \`selesai #T-${t.code}\``
         : t.status.toUpperCase() === 'REVIEW'
-          ? `\n  Tap copy: \`update T-${t.code} done\``
+          ? `\n  Tap copy: \`log T-${t.code} Update progres pengerjaan\``
           : '';
 
   return `${checkbox} *#T-${t.code}* ${title}\n  ${meta}${quickAction}`;
@@ -156,6 +156,47 @@ export async function handleCommand(ctx: BotCommandContext): Promise<void> {
     return handleCommand({ ...ctx, command: 'help' });
   }
 
+  // Shortcut perintah cepat yang sinkron dengan tombol "Salin Perintah WA" di fe-sprinttrack
+  if (command === 'selesai' || command === 'done') {
+    const taskId = args[0];
+    if (!taskId) {
+      await reply(
+        `*FORMAT PERINTAH TIDAK SESUAI*\n` +
+          `──────────────────────────────\n` +
+          `Format yang benar: \`selesai #T-<KODE>\`\n` +
+          `Contoh: \`selesai #T-1\``,
+      );
+      return;
+    }
+    return handleCommand({ ...ctx, command: 'update', args: [taskId, 'done'] });
+  }
+  if (command === 'kerjakan' || command === 'mulai' || command === 'progres' || command === 'progress') {
+    const taskId = args[0];
+    if (!taskId) {
+      await reply(
+        `*FORMAT PERINTAH TIDAK SESUAI*\n` +
+          `──────────────────────────────\n` +
+          `Format yang benar: \`kerjakan #T-<KODE>\`\n` +
+          `Contoh: \`kerjakan #T-1\``,
+      );
+      return;
+    }
+    return handleCommand({ ...ctx, command: 'update', args: [taskId, 'in_progress'] });
+  }
+  if (command === 'review') {
+    const taskId = args[0];
+    if (!taskId) {
+      await reply(
+        `*FORMAT PERINTAH TIDAK SESUAI*\n` +
+          `──────────────────────────────\n` +
+          `Format yang benar: \`review #T-<KODE>\`\n` +
+          `Contoh: \`review #T-1\``,
+      );
+      return;
+    }
+    return handleCommand({ ...ctx, command: 'update', args: [taskId, 'review'] });
+  }
+
   switch (command) {
     case 'help':
     case 'bantuan':
@@ -178,6 +219,9 @@ export async function handleCommand(ctx: BotCommandContext): Promise<void> {
           `  Memindahkan kartu tugas ke kolom lain.\n` +
           `  Pilihan: \`todo\`, \`in_progress\`, \`review\`, \`done\`\n` +
           `  _Contoh:_ \`update T-1 in_progress\`\n\n` +
+          `• *selesai #T-<KODE>* / *kerjakan #T-<KODE>*\n` +
+          `  Perintah cepat (sama dengan tombol Salin Perintah WA di web).\n` +
+          `  _Contoh:_ \`selesai #T-1\`\n\n` +
           `• *log <ID> <catatan>*\n` +
           `  Menyimpan catatan progres ke database tugas.\n` +
           `  _Contoh:_ \`log T-1 Selesai kalibrasi motor\`\n\n` +
@@ -277,6 +321,9 @@ export async function handleCommand(ctx: BotCommandContext): Promise<void> {
       await safe(reply, async () => {
         const task = await api.updateStatus(taskId, phone, status);
         const targetColumn = task.status.toUpperCase();
+        const extraNote = task.redirectedToReview
+          ? `\n_(Status diarahkan ke REVIEW karena penyelesaian tugas memerlukan verifikasi Staff Ahli / GM)_`
+          : '';
         await reply(
           `*PEMBARUAN STATUS BERHASIL*\n` +
             `──────────────────────────────\n` +
@@ -285,7 +332,7 @@ export async function handleCommand(ctx: BotCommandContext): Promise<void> {
             `• Kolom Baru   : *[${targetColumn}]*\n` +
             `• Waktu        : ${formatNow()}\n` +
             `──────────────────────────────\n` +
-            `Kartu tugas berhasil dipindahkan ke kolom *${targetColumn}*.\n\n` +
+            `Kartu tugas berhasil dipindahkan ke kolom *${targetColumn}*.${extraNote}\n\n` +
             `Ketik *1* untuk melihat board terbaru.`,
         );
       });
