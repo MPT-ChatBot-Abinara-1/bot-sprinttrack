@@ -139,10 +139,7 @@ function renderKanbanItem(t: TaskSummary, checkbox: string, strike = false): str
     .filter(Boolean)
     .join(' · ');
 
-<<<<<<< HEAD
   // Sediakan tombol tap-to-copy langsung sesuai format perintah cepat pada fe-sprinttrack
-=======
->>>>>>> f980b98870a956b91fff2f9fb87482af8df27586
   const quickAction =
     t.status.toUpperCase() === 'TODO'
       ? `\n  Tap copy: \`update T-${t.code} in_progress\``
@@ -222,49 +219,8 @@ export async function handleCommand(ctx: BotCommandContext): Promise<void> {
     return handleCommand({ ...ctx, command: 'help' });
   }
 
-<<<<<<< HEAD
-  // Shortcut perintah cepat yang sinkron dengan tombol "Salin Perintah WA" di fe-sprinttrack
+  // Alias cepat: "selesai #12" / "done #T-101", "kerjakan #T-1", "review #T-1"
   if (command === 'selesai' || command === 'done') {
-    const taskId = args[0];
-    if (!taskId) {
-      await reply(
-        `*FORMAT PERINTAH TIDAK SESUAI*\n` +
-          `──────────────────────────────\n` +
-          `Format yang benar: \`selesai #T-<KODE>\`\n` +
-          `Contoh: \`selesai #T-1\``,
-      );
-      return;
-    }
-    return handleCommand({ ...ctx, command: 'update', args: [taskId, 'done'] });
-  }
-  if (command === 'kerjakan' || command === 'mulai' || command === 'progres' || command === 'progress') {
-    const taskId = args[0];
-    if (!taskId) {
-      await reply(
-        `*FORMAT PERINTAH TIDAK SESUAI*\n` +
-          `──────────────────────────────\n` +
-          `Format yang benar: \`kerjakan #T-<KODE>\`\n` +
-          `Contoh: \`kerjakan #T-1\``,
-      );
-      return;
-    }
-    return handleCommand({ ...ctx, command: 'update', args: [taskId, 'in_progress'] });
-  }
-  if (command === 'review') {
-    const taskId = args[0];
-    if (!taskId) {
-      await reply(
-        `*FORMAT PERINTAH TIDAK SESUAI*\n` +
-          `──────────────────────────────\n` +
-          `Format yang benar: \`review #T-<KODE>\`\n` +
-          `Contoh: \`review #T-1\``,
-      );
-      return;
-    }
-    return handleCommand({ ...ctx, command: 'update', args: [taskId, 'review'] });
-=======
-  // Alias cepat: "selesai #12" atau "selesai #T-101" -> "update T-12 done" / "update T-101 done"
-  if (command === 'selesai') {
     const rawTarget = args[0]?.trim();
     if (!rawTarget) {
       await reply(UPDATE_FORMAT_ERROR_MESSAGE);
@@ -280,48 +236,49 @@ export async function handleCommand(ctx: BotCommandContext): Promise<void> {
       command: 'update',
       args: [normalizedId, 'done'],
     });
->>>>>>> f980b98870a956b91fff2f9fb87482af8df27586
+  }
+
+  if (
+    command === 'kerjakan' ||
+    command === 'mulai' ||
+    command === 'progres' ||
+    command === 'progress'
+  ) {
+    const rawTarget = args[0]?.trim();
+    const normalizedId = rawTarget ? normalizeQuickTaskId(rawTarget) : '';
+    if (!normalizedId) {
+      await reply(UPDATE_FORMAT_ERROR_MESSAGE);
+      return;
+    }
+    return handleCommand({
+      ...ctx,
+      command: 'update',
+      args: [normalizedId, 'in_progress'],
+    });
+  }
+
+  if (command === 'review') {
+    const rawTarget = args[0]?.trim();
+    const normalizedId = rawTarget ? normalizeQuickTaskId(rawTarget) : '';
+    if (!normalizedId) {
+      await reply(UPDATE_FORMAT_ERROR_MESSAGE);
+      return;
+    }
+    return handleCommand({
+      ...ctx,
+      command: 'update',
+      args: [normalizedId, 'review'],
+    });
   }
 
   switch (command) {
     case 'help':
     case 'bantuan':
-<<<<<<< HEAD
-      await reply(
-        `*SPRINTTRACK ABINARA-1*\n` +
-          `Layanan Manajemen Sprint Tim Robotik ITS\n` +
-          `──────────────────────────────\n\n` +
-          `*MENU NAVIGASI CEPAT:*\n` +
-          `┌─────────────────────────────┐\n` +
-          `│  [1] Cek Board Tugas Aktif  │\n` +
-          `│  [2] Update Status Tugas    │\n` +
-          `│  [3] Catat Log Aktivitas    │\n` +
-          `│  [4] Tampilkan Bantuan Ini  │\n` +
-          `└─────────────────────────────┘\n` +
-          `_Ketik angka 1, 2, 3, atau 4 untuk memilih menu._\n\n` +
-          `*PANDUAN PERINTAH LENGKAP:*\n\n` +
-          `• *tugas*\n` +
-          `  Menampilkan papan Kanban sprint aktif.\n\n` +
-          `• *update <ID> <status>*\n` +
-          `  Memindahkan kartu tugas ke kolom lain.\n` +
-          `  Pilihan: \`todo\`, \`in_progress\`, \`review\`, \`done\`\n` +
-          `  _Contoh:_ \`update T-1 in_progress\`\n\n` +
-          `• *selesai #T-<KODE>* / *kerjakan #T-<KODE>*\n` +
-          `  Perintah cepat (sama dengan tombol Salin Perintah WA di web).\n` +
-          `  _Contoh:_ \`selesai #T-1\`\n\n` +
-          `• *log <ID> <catatan>*\n` +
-          `  Menyimpan catatan progres ke database tugas.\n` +
-          `  _Contoh:_ \`log T-1 Selesai kalibrasi motor\`\n\n` +
-          `──────────────────────────────\n` +
-          `Gunakan teks dalam tanda \`code\` di atas (bisa di-tap langsung di HP) untuk kemudahan eksekusi.`,
-      );
-=======
       await reply(HELP_MESSAGE);
       break;
 
     case 'ping':
       await reply(PING_RESPONSE);
->>>>>>> f980b98870a956b91fff2f9fb87482af8df27586
       break;
 
     case 'tugas':
@@ -403,25 +360,6 @@ export async function handleCommand(ctx: BotCommandContext): Promise<void> {
         await reply(UPDATE_FORMAT_ERROR_MESSAGE);
         return;
       }
-<<<<<<< HEAD
-      await safe(reply, async () => {
-        const task = await api.updateStatus(taskId, phone, status);
-        const targetColumn = task.status.toUpperCase();
-        const extraNote = task.redirectedToReview
-          ? `\n_(Status diarahkan ke REVIEW karena penyelesaian tugas memerlukan verifikasi Staff Ahli / GM)_`
-          : '';
-        await reply(
-          `*PEMBARUAN STATUS BERHASIL*\n` +
-            `──────────────────────────────\n` +
-            `• ID Tugas     : *#T-${task.code}*\n` +
-            `• Judul        : ${task.title}\n` +
-            `• Kolom Baru   : *[${targetColumn}]*\n` +
-            `• Waktu        : ${formatNow()}\n` +
-            `──────────────────────────────\n` +
-            `Kartu tugas berhasil dipindahkan ke kolom *${targetColumn}*.${extraNote}\n\n` +
-            `Ketik *1* untuk melihat board terbaru.`,
-=======
-
       const taskId = rawTaskId.startsWith('#') ? normalizeQuickTaskId(rawTaskId) : rawTaskId;
       if (!taskId) {
         await reply(UPDATE_FORMAT_ERROR_MESSAGE);
@@ -468,7 +406,6 @@ export async function handleCommand(ctx: BotCommandContext): Promise<void> {
 
         await reply(
           `✅ Berhasil! Status tugas *${taskId}* kini telah diperbarui menjadi *${finalStatus}*. Papan Kanban web telah diperbarui secara otomatis.`,
->>>>>>> f980b98870a956b91fff2f9fb87482af8df27586
         );
       });
       break;
