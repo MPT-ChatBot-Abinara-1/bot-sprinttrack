@@ -66,6 +66,7 @@ export interface ParsedMessageCommand {
 }
 
 export interface IncomingMessageLike {
+  id?: { _serialized?: string };
   isStatus?: boolean;
   from?: string;
   to?: string;
@@ -433,6 +434,26 @@ export function attachClientLifecycle(
 
   // Mencegah loop balasan diri sendiri saat mode tes "Message Yourself"
   const pendingBotReplies = new Map<string, number>();
+  const processedMessageIds = new Set<string>();
+
+  const claimMessageId = (message: IncomingMessageLike): boolean => {
+    const msgId = message.id?._serialized;
+    if (!msgId) return true;
+    if (processedMessageIds.has(msgId)) return false;
+    processedMessageIds.add(msgId);
+    const expiry = setTimeout(() => {
+      processedMessageIds.delete(msgId);
+    }, 60_000);
+    expiry.unref?.();
+    return true;
+  };
+
+  const logIncomingEvent = (eventName: 'message' | 'message_create', message: IncomingMessageLike) => {
+    const preview = (message.body ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    log.info(
+      `[WA Event:${eventName}] from=${message.from ?? '-'} to=${message.to ?? '-'} fromMe=${Boolean(message.fromMe)} isStatus=${Boolean(message.isStatus)} body="${preview}"`,
+    );
+  };
 
   const clearReconnectTimer = () => {
     if (reconnectTimer) {
@@ -621,12 +642,22 @@ export function attachClientLifecycle(
   });
 
   client.on('message', async (message: IncomingMessageLike) => {
+    logIncomingEvent('message', message);
+    if (!claimMessageId(message)) return;
     await dispatchMessage(message);
   });
 
   client.on('message_create', async (message: IncomingMessageLike) => {
-    if (!message.fromMe) return;
+    logIncomingEvent('message_create', message);
+
+    if (!message.fromMe) {
+      if (!claimMessageId(message)) return;
+      await dispatchMessage(message);
+      return;
+    }
+
     if (consumeOwnReplyIfTracked(message.body)) return;
+    if (!claimMessageId(message)) return;
 
     const myWid = client.info?.wid?._serialized;
     let isSelfChat =

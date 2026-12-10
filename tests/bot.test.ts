@@ -207,6 +207,31 @@ describe('attachClientLifecycle', () => {
       });
       await new Promise((r) => setTimeout(r, 20));
       assert.equal(replies.length, 1);
+
+      // Incoming message via message_create fallback (when message event does not fire)
+      client.emit('message_create', {
+        id: { _serialized: 'msg-fallback-1' },
+        isStatus: false,
+        fromMe: false,
+        from: '6281234567890@c.us',
+        body: 'ping',
+        reply: async (text: string) => {
+          replies.push(text);
+        },
+      });
+      // Duplicate message event with same ID must not double-reply
+      client.emit('message', {
+        id: { _serialized: 'msg-fallback-1' },
+        isStatus: false,
+        fromMe: false,
+        from: '6281234567890@c.us',
+        body: 'ping',
+        reply: async (text: string) => {
+          replies.push(text);
+        },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(replies.length, 2);
     } finally {
       clearReconnectTimer();
     }
