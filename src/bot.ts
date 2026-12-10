@@ -70,6 +70,7 @@ export interface IncomingMessageLike {
   isStatus?: boolean;
   from?: string;
   to?: string;
+  author?: string;
   fromMe?: boolean;
   body?: string;
   reply: (content: string) => Promise<unknown>;
@@ -157,13 +158,33 @@ export function isPuppeteerTransientError(err: unknown): boolean {
   );
 }
 
+const GROUP_COMMAND_KEYWORDS = new Set([
+  'ping',
+  'help',
+  'bantuan',
+  'tugas',
+  'update',
+  'log',
+  'selesai',
+  'done',
+  'kerjakan',
+  'mulai',
+  'progres',
+  'progress',
+  'review',
+]);
+
 export function parseMessageCommand(
-  message: Pick<IncomingMessageLike, 'isStatus' | 'from' | 'body'>,
+  message: Pick<IncomingMessageLike, 'isStatus' | 'from' | 'author' | 'body'>,
 ): ParsedMessageCommand | null {
   if (message.isStatus === true) return null;
+  if (!message.from) return null;
+
+  const isGroup = message.from.endsWith('@g.us');
   if (
-    !message.from ||
-    (!message.from.endsWith('@c.us') && !message.from.endsWith('@lid'))
+    !isGroup &&
+    !message.from.endsWith('@c.us') &&
+    !message.from.endsWith('@lid')
   ) {
     return null;
   }
@@ -172,11 +193,18 @@ export function parseMessageCommand(
   if (!rawText) return null;
 
   const [rawCommand, ...args] = rawText.split(/\s+/);
+  const hasPrefix = /^[/!.]/.test(rawCommand);
   const command = rawCommand.replace(/^[/!.]+/, '').toLowerCase();
   if (!command) return null;
 
+  if (isGroup && !hasPrefix && !GROUP_COMMAND_KEYWORDS.has(command)) {
+    return null;
+  }
+
+  const sender = isGroup ? (message.author?.trim() || message.from) : message.from;
+
   return {
-    sender: message.from,
+    sender,
     command,
     args,
     rawText,

@@ -61,9 +61,8 @@ describe('parseMessageCommand', () => {
     assert.equal(parsed, null);
   });
 
-  it('ignores group, broadcast, and newsletter messages', () => {
+  it('ignores broadcast and newsletter messages', () => {
     for (const from of [
-      '120363012345678901@g.us',
       'status@broadcast',
       '120363012345678901@newsletter',
     ]) {
@@ -74,6 +73,48 @@ describe('parseMessageCommand', () => {
       });
       assert.equal(parsed, null, `expected ${from} to be ignored`);
     }
+  });
+
+  it('parses group commands using author as sender and ignores casual group chat', () => {
+    assert.equal(
+      parseMessageCommand({
+        isStatus: false,
+        from: '120363012345678901@g.us',
+        author: '6281234567890@c.us',
+        body: 'halo guys gimana progresnya',
+      }),
+      null,
+    );
+
+    assert.deepEqual(
+      parseMessageCommand({
+        isStatus: false,
+        from: '120363012345678901@g.us',
+        author: '6281234567890@c.us',
+        body: 'ping',
+      }),
+      {
+        sender: '6281234567890@c.us',
+        command: 'ping',
+        args: [],
+        rawText: 'ping',
+      },
+    );
+
+    assert.deepEqual(
+      parseMessageCommand({
+        isStatus: false,
+        from: '120363012345678901@g.us',
+        author: '6281234567890@c.us',
+        body: '/update T-101 done',
+      }),
+      {
+        sender: '6281234567890@c.us',
+        command: 'update',
+        args: ['T-101', 'done'],
+        rawText: '/update T-101 done',
+      },
+    );
   });
 
   it('ignores empty or whitespace-only messages', () => {
@@ -196,17 +237,30 @@ describe('attachClientLifecycle', () => {
       await new Promise((r) => setTimeout(r, 20));
       assert.deepEqual(replies, [PING_RESPONSE]);
 
-      // Group message must be ignored
+      // Casual group chatter must be ignored, while group commands are replied to
       client.emit('message', {
         isStatus: false,
         from: '120363012345678901@g.us',
-        body: 'ping',
+        author: '6281234567890@c.us',
+        body: 'halo semua',
         reply: async (text: string) => {
           replies.push(text);
         },
       });
       await new Promise((r) => setTimeout(r, 20));
       assert.equal(replies.length, 1);
+
+      client.emit('message', {
+        isStatus: false,
+        from: '120363012345678901@g.us',
+        author: '6281234567890@c.us',
+        body: 'ping',
+        reply: async (text: string) => {
+          replies.push(text);
+        },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(replies.length, 2);
 
       // Incoming message via message_create fallback (when message event does not fire)
       client.emit('message_create', {
@@ -231,7 +285,7 @@ describe('attachClientLifecycle', () => {
         },
       });
       await new Promise((r) => setTimeout(r, 20));
-      assert.equal(replies.length, 2);
+      assert.equal(replies.length, 3);
     } finally {
       clearReconnectTimer();
     }
