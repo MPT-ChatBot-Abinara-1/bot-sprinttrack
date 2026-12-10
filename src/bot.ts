@@ -76,7 +76,7 @@ export interface IncomingMessageLike {
   getContact?: () => Promise<{
     number?: string;
     isMe?: boolean;
-    id?: { _serialized?: string };
+    id?: { _serialized?: string; server?: string };
   }>;
 }
 
@@ -86,10 +86,13 @@ export interface BotClientLike {
   initialize: () => Promise<void>;
   destroy: () => Promise<void>;
   sendMessage?: (chatId: string, content: string) => Promise<unknown>;
+  getContactLidAndPhone?: (
+    userIds: string[],
+  ) => Promise<Array<{ lid?: string; pn?: string }>>;
   getContactById?: (contactId: string) => Promise<{
     number?: string;
     isMe?: boolean;
-    id?: { _serialized?: string };
+    id?: { _serialized?: string; server?: string };
   }>;
 }
 
@@ -491,18 +494,37 @@ export function attachClientLifecycle(
     if (fallbackSender.endsWith('@c.us')) {
       return fallbackSender;
     }
+
+    const lidLocalPart = fallbackSender.split('@')[0]?.replace(/\D/g, '') ?? '';
+
+    if (fallbackSender.endsWith('@lid') && typeof client.getContactLidAndPhone === 'function') {
+      try {
+        const mappings = await client.getContactLidAndPhone([fallbackSender]);
+        const pn = mappings?.[0]?.pn?.trim();
+        if (pn) {
+          const pnDigits = pn.replace(/@c\.us$/i, '').replace(/\D/g, '');
+          if (pnDigits && pnDigits !== lidLocalPart) {
+            return `${pnDigits}@c.us`;
+          }
+        }
+      } catch {
+        // Abaikan jika getContactLidAndPhone gagal, lanjut ke getContact
+      }
+    }
+
     try {
       const contact = await message.getContact?.();
-      const digits = contact?.number?.replace(/\D/g, '');
-      if (digits) {
-        return `${digits}@c.us`;
-      }
       if (contact?.id?._serialized?.endsWith('@c.us')) {
         return contact.id._serialized;
+      }
+      const digits = contact?.number?.replace(/\D/g, '');
+      if (digits && contact?.id?.server !== 'lid' && digits !== lidLocalPart) {
+        return `${digits}@c.us`;
       }
     } catch {
       // Abaikan jika getContact gagal, gunakan fallback
     }
+
     const myWid = client.info?.wid?._serialized;
     if (message.fromMe && myWid) {
       return myWid;
@@ -639,6 +661,13 @@ export function attachClientLifecycle(
 
     cleanupCache(sessionDir);
     scheduleReconnect(reason);
+  });
+
+  client.on('message_ack', (message: IncomingMessageLike, ack: number) => {
+    if (!message?.fromMe) return;
+    log.info(
+      `[WA Ack] to=${message.to ?? '-'} ack=${ack} id=${message.id?._serialized ?? '-'}`,
+    );
   });
 
   client.on('message', async (message: IncomingMessageLike) => {
