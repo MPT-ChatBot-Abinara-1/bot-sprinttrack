@@ -72,6 +72,11 @@ export interface IncomingMessageLike {
   fromMe?: boolean;
   body?: string;
   reply: (content: string) => Promise<unknown>;
+  getContact?: () => Promise<{
+    number?: string;
+    isMe?: boolean;
+    id?: { _serialized?: string };
+  }>;
 }
 
 export interface BotClientLike {
@@ -80,6 +85,11 @@ export interface BotClientLike {
   initialize: () => Promise<void>;
   destroy: () => Promise<void>;
   sendMessage?: (chatId: string, content: string) => Promise<unknown>;
+  getContactById?: (contactId: string) => Promise<{
+    number?: string;
+    isMe?: boolean;
+    id?: { _serialized?: string };
+  }>;
 }
 
 export interface BotLifecycleDeps {
@@ -147,13 +157,18 @@ export function parseMessageCommand(
   message: Pick<IncomingMessageLike, 'isStatus' | 'from' | 'body'>,
 ): ParsedMessageCommand | null {
   if (message.isStatus === true) return null;
-  if (!message.from || !message.from.endsWith('@c.us')) return null;
+  if (
+    !message.from ||
+    (!message.from.endsWith('@c.us') && !message.from.endsWith('@lid'))
+  ) {
+    return null;
+  }
 
   const rawText = message.body?.trim();
   if (!rawText) return null;
 
   const [rawCommand, ...args] = rawText.split(/\s+/);
-  const command = rawCommand.toLowerCase();
+  const command = rawCommand.replace(/^[/!.]+/, '').toLowerCase();
   if (!command) return null;
 
   return {
@@ -451,25 +466,58 @@ export function attachClientLifecycle(
     return true;
   };
 
+  const resolveSenderJid = async (message: IncomingMessageLike, fallbackSender: string): Promise<string> => {
+    if (fallbackSender.endsWith('@c.us')) {
+      return fallbackSender;
+    }
+    try {
+      const contact = await message.getContact?.();
+      const digits = contact?.number?.replace(/\D/g, '');
+      if (digits) {
+        return `${digits}@c.us`;
+      }
+      if (contact?.id?._serialized?.endsWith('@c.us')) {
+        return contact.id._serialized;
+      }
+    } catch {
+      // Abaikan jika getContact gagal, gunakan fallback
+    }
+    const myWid = client.info?.wid?._serialized;
+    if (message.fromMe && myWid) {
+      return myWid;
+    }
+    return fallbackSender;
+  };
+
   const dispatchMessage = async (message: IncomingMessageLike): Promise<void> => {
     const parsed = parseMessageCommand(message);
     if (!parsed) return;
 
-    log.info(`[Perintah Diterima] ${parsed.sender}: "${parsed.rawText}"`);
+    const resolvedSender = await resolveSenderJid(message, parsed.sender);
+    log.info(`[Perintah Diterima] ${resolvedSender}: "${parsed.rawText}"`);
 
     try {
       await commandHandler({
-        sender: parsed.sender,
+        sender: resolvedSender,
         command: parsed.command,
         args: parsed.args,
         reply: async (replyText: string) => {
           trackOutgoingReply(replyText);
-          log.info(`[Membalas ke ${parsed.sender}]:\n${replyText}`);
-          await message.reply(replyText);
+          log.info(`[Membalas ke ${resolvedSender}]:\n${replyText}`);
+          try {
+            await message.reply(replyText);
+          } catch (replyErr) {
+            const targetChat = message.fromMe ? (message.to ?? message.from) : message.from;
+            if (targetChat && typeof client.sendMessage === 'function') {
+              await client.sendMessage(targetChat, replyText);
+              return;
+            }
+            throw replyErr;
+          }
         },
       });
     } catch (err) {
-      log.error(`Gagal memproses perintah "${parsed.command}" dari ${parsed.sender}`, err);
+      log.error(`Gagal memproses perintah "${parsed.command}" dari ${resolvedSender}`, err);
     }
   };
 
@@ -559,6 +607,15 @@ export function attachClientLifecycle(
       return;
     }
 
+    if (reason === 'LOGOUT') {
+      try {
+        fs.rmSync(path.resolve(sessionBackupDir), { recursive: true, force: true });
+        log.info('🧹 Backup sesi lama dihapus karena WhatsApp LOGOUT. Silakan scan QR baru.');
+      } catch {
+        // Abaikan jika gagal menghapus backup sesi lama
+      }
+    }
+
     cleanupCache(sessionDir);
     scheduleReconnect(reason);
   });
@@ -572,7 +629,24 @@ export function attachClientLifecycle(
     if (consumeOwnReplyIfTracked(message.body)) return;
 
     const myWid = client.info?.wid?._serialized;
-    if (myWid && message.to === myWid && message.from === myWid) {
+    let isSelfChat =
+      Boolean(myWid && message.to === myWid) ||
+      Boolean(message.from && message.to && message.from === message.to);
+
+    if (!isSelfChat && myWid && message.to?.endsWith('@lid')) {
+      try {
+        const recipient = await client.getContactById?.(message.to);
+        const myDigits = myWid.replace(/@c\.us$/i, '').replace(/\D/g, '');
+        const recipientDigits = recipient?.number?.replace(/\D/g, '');
+        if (recipient?.isMe || (myDigits && recipientDigits === myDigits)) {
+          isSelfChat = true;
+        }
+      } catch {
+        // Abaikan jika gagal memeriksa kontak penerima
+      }
+    }
+
+    if (isSelfChat) {
       await dispatchMessage(message);
     }
   });
